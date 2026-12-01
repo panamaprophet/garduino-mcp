@@ -32,7 +32,13 @@
             "style": {
                 "noNonNullAssertion": "error",
                 "useConst": "error",
-                "useTemplate": "error"
+                "useTemplate": "error",
+                "useImportType": {
+                    "level": "error",
+                    "options": {
+                        "style": "separatedType"
+                    }
+                }
             }
         }
     },
@@ -40,7 +46,22 @@
         "enabled": true,
         "actions": {
             "source": {
-                "organizeImports": "on"
+                "organizeImports": {
+                    "level": "on",
+                    "options": {
+                        "groups": [
+                            {
+                                "type": false,
+                                "source": [":NODE:", ":PACKAGE:"]
+                            },
+                            {
+                                "type": true
+                            },
+                            "**/*.json",
+                            ":PATH:"
+                        ]
+                    }
+                }
             }
         }
     }

@@ -5,6 +5,7 @@
         "strict": true,
         "noUncheckedIndexedAccess": true,
         "noEmit": true,
+        "resolveJsonModule": true,
         "allowImportingTsExtensions": true,
         "erasableSyntaxOnly": true,
         "verbatimModuleSyntax": true,

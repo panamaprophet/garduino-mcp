@@ -1,17 +1,21 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createServer, type RequestListener } from 'node:http';
+import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import type { RequestListener } from 'node:http';
 import { env } from './env.ts';
 
 const AUTH_DOMAIN = env('AUTH_DOMAIN');
 const CLIENT_ID = env('MCP_CLIENT_ID');
+
 const CALLBACK_PORTS = [8765, 8766, 8767];
+
 const LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 10 * 1000;
 const EXPIRY_MARGIN_MS = 60 * 1000;
+
 const TOKENS_PATH = join(homedir(), '.config', 'garduino-mcp', 'tokens.json');
 
 interface Tokens {
@@ -45,7 +49,12 @@ const requestTokens = async (params: Record<string, string>) => {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
-    const body = await response.json().catch(() => ({}));
+    const body: {
+        access_token: string;
+        refresh_token?: string;
+        expires_in: number;
+        error?: string;
+    } = await response.json().catch(() => ({}));
 
     if (!response.ok) {
         throw new Error(`Token request failed with ${response.status}: ${body.error ?? 'unknown error'}`);
@@ -128,6 +137,7 @@ const login = async (): Promise<Tokens> => {
     }).toString();
 
     console.error(`Sign in to garduino: ${authorizeUrl}`);
+
     openBrowser(authorizeUrl.toString());
 
     const timeout = setTimeout(
@@ -138,12 +148,18 @@ const login = async (): Promise<Tokens> => {
     try {
         const code = await callback.promise;
 
-        return await requestTokens({
+        const { refreshToken, ...tokens } = await requestTokens({
             grant_type: 'authorization_code',
             code,
             redirect_uri: redirectUri,
             code_verifier: verifier,
         });
+
+        if (!refreshToken) {
+            throw new Error('Sign-in returned no refresh token');
+        }
+
+        return { ...tokens, refreshToken };
     } finally {
         clearTimeout(timeout);
         server.close();
@@ -151,17 +167,29 @@ const login = async (): Promise<Tokens> => {
 };
 
 const renew = async (tokens: Tokens | null) => {
-    if (tokens) {
-        try {
-            const refreshed = await requestTokens({ grant_type: 'refresh_token', refresh_token: tokens.refreshToken });
+    let result: Tokens;
 
-            return await saveTokens({ ...refreshed, refreshToken: refreshed.refreshToken ?? tokens.refreshToken });
-        } catch (error) {
-            console.error(`Token refresh failed, signing in again: ${error instanceof Error ? error.message : error}`);
+    try {
+        if (!tokens) {
+            throw new Error(`Token refresh failed, signing in again`);
         }
+
+        const response = await requestTokens({
+            grant_type: 'refresh_token',
+            refresh_token: tokens.refreshToken,
+        });
+
+        result = {
+            ...response,
+            refreshToken: response.refreshToken ?? tokens.refreshToken,
+        };
+    } catch (error) {
+        console.error(error);
+
+        result = await login();
     }
 
-    return saveTokens(await login());
+    return saveTokens(result);
 };
 
 export const getAccessToken = async () => {
