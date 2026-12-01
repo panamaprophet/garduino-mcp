@@ -21,18 +21,17 @@ Requires Node.js 24+ (it runs the TypeScript sources directly) and [pnpm](https:
 
 ```sh
 pnpm install
-claude mcp add garduino \
-    -e API_URL=<ApiUrl> \
-    -e AUTH_DOMAIN=<AuthDomain> \
-    -e MCP_CLIENT_ID=<McpClientId> \
-    -- node /path/to/garduino-mcp/src/index.ts
+cp .env.example .env
+claude mcp add garduino -- node --env-file=/path/to/garduino-mcp/.env /path/to/garduino-mcp/src/index.ts
 ```
 
-The values are outputs of the `garduino-<API_VERSION>` stack:
+`.env` holds `API_URL`, `AUTH_DOMAIN` and `MCP_CLIENT_ID`, the outputs `ApiUrl`, `AuthDomain` and `McpClientId` of the `garduino-<API_VERSION>` stack:
 
 ```sh
 aws cloudformation describe-stacks --stack-name garduino-v2 --query 'Stacks[0].Outputs'
 ```
+
+The path to `.env` must be absolute: Claude Code starts the server in the directory of the current session. Variables set with `claude mcp add -e` work as well.
 
 ## Sign-in
 

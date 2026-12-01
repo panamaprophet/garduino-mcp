@@ -2,13 +2,15 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { getAccessToken } from './auth.ts';
+import { env } from './env.ts';
 
-const { API_URL, AUTH_DOMAIN, MCP_CLIENT_ID } = process.env;
+const API_URL = env('API_URL');
+const REQUEST_TIMEOUT_MS = 30 * 1000;
 
-if (!API_URL || !AUTH_DOMAIN || !MCP_CLIENT_ID) {
-    console.error('API_URL, AUTH_DOMAIN and MCP_CLIENT_ID must be set');
-    process.exit(1);
-}
+const errors: Record<number, string> = {
+    403: 'the controller does not exist or is not yours',
+    429: 'rate limited (5 requests per second), retry shortly',
+};
 
 const get = async (path: string, query: Record<string, string | number | undefined> = {}) => {
     const url = new URL(path, API_URL);
@@ -19,12 +21,15 @@ const get = async (path: string, query: Record<string, string | number | undefin
         }
     }
 
-    const token = await getAccessToken(AUTH_DOMAIN, MCP_CLIENT_ID);
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    const token = await getAccessToken();
+    const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
     const text = await response.text();
 
     if (!response.ok) {
-        throw new Error(`GET ${url.pathname} failed with ${response.status}: ${text}`);
+        throw new Error(`GET ${url.pathname} failed with ${response.status}: ${errors[response.status] ?? text}`);
     }
 
     return { content: [{ type: 'text' as const, text }] };
@@ -99,7 +104,7 @@ server.registerTool(
             ...range,
             types: z.array(z.string()).optional().describe('Event types to include. Defaults to all.'),
             order: z.enum(['asc', 'desc']).optional().describe('Defaults to desc.'),
-            limit: z.number().int().min(1).max(1000).optional().describe('Page size. Defaults to 100.'),
+            limit: z.number().int().min(1).max(300).optional().describe('Page size. Defaults to 100.'),
             cursor: z.string().optional().describe('`meta.pagination.nextCursor` of the previous page.'),
         },
         annotations,

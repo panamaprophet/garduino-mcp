@@ -4,9 +4,13 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type RequestListener } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { env } from './env.ts';
 
+const AUTH_DOMAIN = env('AUTH_DOMAIN');
+const CLIENT_ID = env('MCP_CLIENT_ID');
 const CALLBACK_PORTS = [8765, 8766, 8767];
 const LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 10 * 1000;
 const EXPIRY_MARGIN_MS = 60 * 1000;
 const TOKENS_PATH = join(homedir(), '.config', 'garduino-mcp', 'tokens.json');
 
@@ -33,14 +37,15 @@ const saveTokens = async (tokens: Tokens) => {
     return tokens;
 };
 
-const requestTokens = async (authDomain: string, params: Record<string, string>, refreshToken?: string): Promise<Tokens> => {
-    const response = await fetch(new URL('/oauth2/token', authDomain), {
+const requestTokens = async (params: Record<string, string>) => {
+    const response = await fetch(new URL('/oauth2/token', AUTH_DOMAIN), {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams(params),
+        body: new URLSearchParams({ client_id: CLIENT_ID, ...params }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
-    const body = await response.json();
+    const body = await response.json().catch(() => ({}));
 
     if (!response.ok) {
         throw new Error(`Token request failed with ${response.status}: ${body.error ?? 'unknown error'}`);
@@ -48,7 +53,7 @@ const requestTokens = async (authDomain: string, params: Record<string, string>,
 
     return {
         accessToken: body.access_token,
-        refreshToken: body.refresh_token ?? refreshToken,
+        refreshToken: body.refresh_token,
         expiresAt: Date.now() + body.expires_in * 1000,
     };
 };
@@ -83,7 +88,7 @@ const listen = async (handler: RequestListener) => {
     throw new Error(`Cannot sign in: ports ${CALLBACK_PORTS.join(', ')} are all in use`);
 };
 
-const login = async (authDomain: string, clientId: string) => {
+const login = async (): Promise<Tokens> => {
     const verifier = randomBytes(32).toString('base64url');
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const state = randomBytes(16).toString('base64url');
@@ -110,10 +115,10 @@ const login = async (authDomain: string, clientId: string) => {
     });
 
     const redirectUri = `http://localhost:${port}/callback`;
-    const authorizeUrl = new URL('/oauth2/authorize', authDomain);
+    const authorizeUrl = new URL('/oauth2/authorize', AUTH_DOMAIN);
 
     authorizeUrl.search = new URLSearchParams({
-        client_id: clientId,
+        client_id: CLIENT_ID,
         response_type: 'code',
         scope: 'openid',
         redirect_uri: redirectUri,
@@ -133,9 +138,8 @@ const login = async (authDomain: string, clientId: string) => {
     try {
         const code = await callback.promise;
 
-        return await requestTokens(authDomain, {
+        return await requestTokens({
             grant_type: 'authorization_code',
-            client_id: clientId,
             code,
             redirect_uri: redirectUri,
             code_verifier: verifier,
@@ -146,32 +150,28 @@ const login = async (authDomain: string, clientId: string) => {
     }
 };
 
-const renew = async (authDomain: string, clientId: string, tokens: Tokens | null) => {
+const renew = async (tokens: Tokens | null) => {
     if (tokens) {
         try {
-            return await saveTokens(
-                await requestTokens(
-                    authDomain,
-                    { grant_type: 'refresh_token', client_id: clientId, refresh_token: tokens.refreshToken },
-                    tokens.refreshToken,
-                ),
-            );
+            const refreshed = await requestTokens({ grant_type: 'refresh_token', refresh_token: tokens.refreshToken });
+
+            return await saveTokens({ ...refreshed, refreshToken: refreshed.refreshToken ?? tokens.refreshToken });
         } catch (error) {
             console.error(`Token refresh failed, signing in again: ${error instanceof Error ? error.message : error}`);
         }
     }
 
-    return saveTokens(await login(authDomain, clientId));
+    return saveTokens(await login());
 };
 
-export const getAccessToken = async (authDomain: string, clientId: string) => {
+export const getAccessToken = async () => {
     const tokens = await readTokens();
 
     if (tokens && tokens.expiresAt - EXPIRY_MARGIN_MS > Date.now()) {
         return tokens.accessToken;
     }
 
-    renewal ??= renew(authDomain, clientId, tokens).finally(() => {
+    renewal ??= renew(tokens).finally(() => {
         renewal = undefined;
     });
 

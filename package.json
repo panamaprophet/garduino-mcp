@@ -6,7 +6,7 @@
     "license": "MIT",
     "type": "module",
     "scripts": {
-        "start": "node src/index.ts",
+        "start": "node --env-file=.env src/index.ts",
         "check": "biome check",
         "format": "biome check --write",
         "typecheck": "tsc --noEmit"
